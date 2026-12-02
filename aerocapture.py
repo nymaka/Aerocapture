@@ -66,7 +66,7 @@ def dt_adaptive(dt_fine=0.1, dt_coarse=5.0):
 
 def initial_state(beta_deg):
     b = np.radians(beta_deg)
-    return np.array([X0, Y0, -U0 * np.cos(b), -U0 * np.sin(b)])
+    return np.array([X0, Y0, -U0 * np.cos(b), +U0 * np.sin(b)])
 
 
 def orbital_elements(z):
@@ -156,7 +156,7 @@ def full_trajectory(beta_deg, dt_fine=0.1, tmax=2e5):
 
 if __name__ == '__main__':
     print('\n--- Secant ---')
-    beta, nit = secant(apoapsis_error, 23.80, 23.84)
+    beta, nit = secant(apoapsis_error, 4.88, 4.89)
     print(f'beta = {beta:.5f} deg after {nit} iterations')
     t, z, ti, zi = full_trajectory(beta)
     r = np.hypot(z[0], z[1])
