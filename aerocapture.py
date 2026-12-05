@@ -1,42 +1,35 @@
+"""Aerocapture at Titan with (A) rotation of the moon in the 2-D equatorial plane and
+(B) a full 3-D model with an out-of-plane approach. Baseline behaviour is recovered with omega = 0, psi = 0."""
 import os
 import numpy as np
 import matplotlib.pyplot as plt
-from drag_model import drag_coefficient
-# ---- Constants (SI) ----
+
 G = 6.674e-11
+TITAN_OMEGA = 2 * np.pi / (15.945 * 86400)      # rad/s, tidally locked, > 0 = anticlockwise
 
 
 class Atmosphere:
     def __init__(self, file):
         data = np.loadtxt(file, skiprows=1)
-        self.z0 = data[:, 0]
-        self.rh0 = data[:, 1]
+        self.z0, self.rh0 = data[:, 0], data[:, 1]
         self.log_rh0 = np.log(self.rh0)
-
-        # the deepest crater on Titan is 2.8 km below the surface, so the profile must be extrapolated
-        # to at least z = -2800 m. The line through the first two data points is used for z < 0.
         self.m_low = (self.log_rh0[1] - self.log_rh0[0]) / (self.z0[1] - self.z0[0])
-        # the data set stops at 2200 km, so the line through the last two points is used above that,
-        # even though the density is negligible there.
         self.m_high = (self.log_rh0[-1] - self.log_rh0[-2]) / (self.z0[-1] - self.z0[-2])
 
     def density(self, z):
         z = np.asarray(z)
-        # interpolate ln(rho): the profile is close to exponential, so this is more accurate than linear in rho
-        log_rho = np.interp(z, self.z0, self.log_rh0)
-        log_rho = np.where(z < self.z0[0], self.log_rh0[0] + self.m_low * (z - self.z0[0]), log_rho)
-        log_rho = np.where(z > self.z0[-1], self.log_rh0[-1] + self.m_high * (z - self.z0[-1]), log_rho)
-        return np.exp(log_rho)
+        lr = np.interp(z, self.z0, self.log_rh0)
+        lr = np.where(z < self.z0[0], self.log_rh0[0] + self.m_low * (z - self.z0[0]), lr)
+        lr = np.where(z > self.z0[-1], self.log_rh0[-1] + self.m_high * (z - self.z0[-1]), lr)
+        return np.exp(lr)
 
 
 class TargetBody:
-    def __init__(self, name, mass, radius, atmosphere_height, atmosphere):
-        self.name = name
-        self.mass = mass
-        self.radius = radius
-        self.atmosphere_height = atmosphere_height
-        self.atmosphere = atmosphere
+    def __init__(self, name, mass, radius, atmosphere_height, atmosphere, omega=0.0):
+        self.name, self.mass, self.radius = name, mass, radius
+        self.atmosphere_height, self.atmosphere = atmosphere_height, atmosphere
         self.MU = G * mass
+        self.omega = omega                      # rotation rate about +z, rad/s
 
     def density(self, altitude):
         return float(self.atmosphere.density(altitude))
@@ -47,58 +40,56 @@ class TargetBody:
 
 class SpaceShip:
     def __init__(self, mass, area, cd, cd_model=None, cl=0.0):
-        self.mass = mass
-        self.area = area
-        self.cd = cd                 # constant Cd, used when cd_model is None
-        self.cd_model = cd_model     # optional function: rho -> Cd
-        self.cl = cl                 # lift coefficient: > 0 lift-up, < 0 lift-down, 0 = no lift
+        self.mass, self.area, self.cd, self.cd_model, self.cl = mass, area, cd, cd_model, cl
 
     def drag_coefficient(self, rho):
-        if self.cd_model is None:
-            return self.cd
-        return self.cd_model(rho)
+        return self.cd if self.cd_model is None else self.cd_model(rho)
 
     def drag_factor(self, rho, v):
         return rho * self.drag_coefficient(rho) * self.area * v / (2 * self.mass)
 
     def lift_factor(self, rho, v, scale=1.0):
-        """Same form as drag_factor. scale in [-1, 1] lets a guidance law modulate the lift."""
         return rho * self.cl * scale * self.area * v / (2 * self.mass)
 
 
 class Simulation:
+    """2-D equatorial model. State z = [x, y, vx, vy]."""
+
     def __init__(self, body, ship, x0, y0, u0, lift_control=None):
-        self.body = body
-        self.ship = ship
-        self.x0 = x0
-        self.y0 = y0
-        self.u0 = u0
-        self.lift_control = lift_control   # optional function (t, z) -> scale in [-1, 1]
+        self.body, self.ship = body, ship
+        self.x0, self.y0, self.u0 = x0, y0, u0
+        self.lift_control = lift_control
+
+    # ---- helpers that work for both 4-state and 6-state vectors ----
+    def dist(self, z):
+        n = z.shape[0] // 2
+        return np.linalg.norm(z[:n], axis=0)
+
+    def radial_dot(self, z):
+        n = len(z) // 2
+        return np.dot(z[:n], z[n:])
 
     def state_deriv(self, t, z, drag=True):
-        """z = [x, y, vx, vy]. Gravity + quadratic drag + optional lift (drag=False turns off all aerodynamics)."""
         x, y, vx, vy = z
         r = np.hypot(x, y)
-        v = np.hypot(vx, vy)
-        k = 0.0       # drag factor
-        kL = 0.0      # lift factor
+        wx = vx + self.body.omega * y            # velocity relative to the co-rotating air: v - omega x r
+        wy = vy - self.body.omega * x
+        w = np.hypot(wx, wy)
+        k = kL = 0.0
         side = 1.0
         if drag:
             rho = self.body.density(r - self.body.radius)
-            k = self.ship.drag_factor(rho, v)
+            k = self.ship.drag_factor(rho, w)
             scale = 1.0 if self.lift_control is None else self.lift_control(t, z)
-            kL = self.ship.lift_factor(rho, v, scale)
-            # +1 for anticlockwise motion (h > 0), -1 for clockwise, so positive cl is always "away from the body"
+            kL = self.ship.lift_factor(rho, w, scale)
             side = 1.0 if (x * vy - y * vx) >= 0 else -1.0
-        # drag opposes the velocity; lift acts along (vy, -vx), i.e. the velocity turned 90 deg clockwise
-        ax = -self.body.MU * x / r**3 - k * vx + side * kL * vy
-        ay = -self.body.MU * y / r**3 - k * vy - side * kL * vx
+        ax = -self.body.MU * x / r**3 - k * wx + side * kL * wy
+        ay = -self.body.MU * y / r**3 - k * wy - side * kL * wx
         return np.array([vx, vy, ax, ay])
 
     def dt_adaptive(self, dt_fine=0.1, dt_coarse=5.0):
-        """Fine step inside the atmosphere, coarse outside."""
         def f(t, z):
-            return dt_fine if self.body.in_atmosphere(np.hypot(z[0], z[1])) else dt_coarse
+            return dt_fine if self.body.in_atmosphere(self.dist(z)) else dt_coarse
         return f
 
     def initial_state(self, beta_deg):
@@ -117,56 +108,105 @@ class Simulation:
         return eps, a, e, a * (1 + e)
 
     def first_pass(self, beta_deg, dt_fine=0.1, method='RK'):
-        """Integrate until the craft first leaves the atmosphere (or impacts / escapes)."""
         state = {'entered': False}
 
         def stop(t, z):
-            r = np.hypot(z[0], z[1])
+            r = self.dist(z)
             if r <= self.body.radius:
                 return True
             if self.body.in_atmosphere(r):
                 state['entered'] = True
             elif state['entered']:
-                return True                      # left the atmosphere again
-            return r > 2e7 and (z[0]*z[2] + z[1]*z[3]) > 0   # skipped past without entering
-        return solve_ivp(
-            self.state_deriv, 0, 1e5, self.dt_adaptive(dt_fine),
-            self.initial_state(beta_deg), method=method, stop=stop)
+                return True
+            return r > 2e7 and self.radial_dot(z) > 0
+        return solve_ivp(self.state_deriv, 0, 1e5, self.dt_adaptive(dt_fine),
+                         self.initial_state(beta_deg), method=method, stop=stop)
 
     def apoapsis_error(self, beta_deg, h_target=9000e3, dt_fine=0.1):
-        """f(beta) = 1/r_apo - 1/r_target, evaluated just after the first atmospheric pass.
-        Smooth through eps = 0 (escape gives f < 0). Returns None if the craft crashed
-        during the first pass (no valid exit state)."""
         t, z = self.first_pass(beta_deg, dt_fine)
         zf = z[:, -1]
-        if np.hypot(zf[0], zf[1]) <= self.body.radius + 1.0:
+        if self.dist(zf) <= self.body.radius + 1.0:
             return None
         eps, a, e, ra = self.orbital_elements(zf)
         r_apo = -self.body.MU / (2 * eps) * (1 + e) if eps != 0 else np.inf
         return 1.0 / r_apo - 1.0 / (self.body.radius + h_target)
 
     def full_trajectory(self, beta_deg, dt_fine=0.1, tmax=2e5):
-        """Run with no burn until the surface is reached; the crossing is found by linear interpolation."""
         def stop(t, z):
-            return np.hypot(z[0], z[1]) <= self.body.radius
-        t, z = solve_ivp(
-            self.state_deriv, 0, tmax, self.dt_adaptive(dt_fine),
-            self.initial_state(beta_deg), stop=stop)
-        r1, r2 = np.hypot(z[0, -2], z[1, -2]), np.hypot(z[0, -1], z[1, -1])
+            return self.dist(z) <= self.body.radius
+        t, z = solve_ivp(self.state_deriv, 0, tmax, self.dt_adaptive(dt_fine),
+                         self.initial_state(beta_deg), stop=stop)
+        r1, r2 = self.dist(z[:, -2]), self.dist(z[:, -1])
         s = (r1 - self.body.radius) / (r1 - r2)
         zi = z[:, -2] + s * (z[:, -1] - z[:, -2])
         ti = t[-2] + s * (t[-1] - t[-2])
         return t, z, ti, zi
 
     def apoapsis_index(self, z):
-        """Index of the apoapsis of the orbit after the first atmospheric pass:
-        the largest radius between the first exit from the atmosphere and the next re-entry."""
-        r = np.hypot(z[0], z[1])
+        r = self.dist(z)
         inside = self.body.in_atmosphere(r)
         k_in = np.argmax(inside)
         k_out = k_in + np.argmax(~inside[k_in:])
         k_re = k_out + np.argmax(inside[k_out:])
         return k_out + np.argmax(r[k_out:k_re])
+
+    def surface_coordinates(self, z, t):
+        """(latitude, longitude) in deg in the body-fixed frame (axes coincide with x, y, z at t = 0)."""
+        ang = self.body.omega * t
+        xb = np.cos(ang) * z[0] + np.sin(ang) * z[1]
+        yb = -np.sin(ang) * z[0] + np.cos(ang) * z[1]
+        zz = z[2] if len(z) == 6 else 0.0
+        lat = np.degrees(np.arcsin(zz / self.dist(z)))
+        return lat, np.degrees(np.arctan2(yb, xb))
+
+
+class Simulation3D(Simulation):
+    """3-D model, state z = [x, y, z, vx, vy, vz]. The rotation axis is +z, so x-y is the equatorial plane.
+    The approach starts at (x0, y0, 0). beta is the in-plane angle as before; psi tilts the velocity out of
+    the equatorial plane (psi = 0 reproduces the 2-D case exactly)."""
+
+    def __init__(self, body, ship, x0, y0, u0, psi_deg=0.0, lift_control=None):
+        super().__init__(body, ship, x0, y0, u0, lift_control=lift_control)
+        self.psi_deg = psi_deg
+
+    def initial_state(self, beta_deg):
+        b, p = np.radians(beta_deg), np.radians(self.psi_deg)
+        v = self.u0 * np.array([-np.cos(b) * np.cos(p), np.sin(b) * np.cos(p), np.sin(p)])
+        return np.array([self.x0, self.y0, 0.0, *v])
+
+    def state_deriv(self, t, z, drag=True):
+        r_vec, v_vec = z[:3], z[3:]
+        r = np.linalg.norm(r_vec)
+        acc = -self.body.MU * r_vec / r**3
+        if drag:
+            om = self.body.omega
+            w_vec = v_vec - np.array([-om * z[1], om * z[0], 0.0])        # v - omega x r
+            w = np.linalg.norm(w_vec)
+            rho = self.body.density(r - self.body.radius)
+            acc = acc - self.ship.drag_factor(rho, w) * w_vec
+            if self.ship.cl != 0.0:
+                up = r_vec / r
+                lift_dir = up - np.dot(up, w_vec) / w**2 * w_vec            # away from the body, perpendicular to w
+                nrm = np.linalg.norm(lift_dir)
+                if nrm > 1e-12:
+                    scale = 1.0 if self.lift_control is None else self.lift_control(t, z)
+                    acc = acc + self.ship.lift_factor(rho, w, scale) * w * lift_dir / nrm
+        return np.array([*v_vec, *acc])
+
+    def orbital_elements(self, z):
+        r_vec, v_vec = z[:3], z[3:]
+        r = np.linalg.norm(r_vec)
+        eps = 0.5 * np.dot(v_vec, v_vec) - self.body.MU / r
+        hm = np.linalg.norm(np.cross(r_vec, v_vec))
+        if eps >= 0:
+            return eps, np.inf, np.inf, np.nan
+        a = -self.body.MU / (2 * eps)
+        e = np.sqrt(max(0.0, 1 + 2 * eps * hm**2 / self.body.MU**2))
+        return eps, a, e, a * (1 + e)
+
+    def inclination(self, z):
+        h = np.cross(z[:3], z[3:])
+        return np.degrees(np.arccos(h[2] / np.linalg.norm(h)))
 
 
 def step_rk(f, t, dt, z):
@@ -182,7 +222,6 @@ def step_euler(f, t, dt, z):
 
 
 def solve_ivp(f, t0, tmax, dt, z0, method='RK', stop=None):
-    """dt may be a float or a function dt(t, z). stop(t, z) -> True ends the run."""
     step = {'RK': step_rk, 'Euler': step_euler}[method]
     t = [t0]
     z = [np.ravel(np.asarray(z0, dtype=float))]
@@ -196,10 +235,7 @@ def solve_ivp(f, t0, tmax, dt, z0, method='RK', stop=None):
     return np.array(t), np.array(z).T
 
 
-# ================= Secant method for beta =================
-
 def secant(f, x0, x1, tol=1e-8, maxit=50):
-    """Secant root finder. Stops when |x_new - x| < tol (degrees)."""
     f0, f1 = f(x0), f(x1)
     for i in range(maxit):
         x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
@@ -209,90 +245,41 @@ def secant(f, x0, x1, tol=1e-8, maxit=50):
         f1 = f(x1)
     raise RuntimeError('secant did not converge')
 
-def find_beta(sim, h_target=9000e3, b_start=4.0, b_end=6.0, db=0.01):
-    """Scan upward for the pair of betas where f goes from > 0 to <= 0, then refine with the secant.
-    f > 0: apoapsis below target. f <= 0: apoapsis above target, or escape."""
-    prev_b, prev_f = None, None
+
+def find_beta(sim, h_target=9000e3, b_start=3.0, b_end=7.0, db=0.2, dt_fine=1.0):
+    """1) coarse upward scan for the first beta that does not crash; 2) bisection to the crash boundary;
+    3) fine upward scan for the sign change of f (f > 0: apoapsis below target); 4) secant."""
+    f = lambda b: sim.apoapsis_error(b, h_target, dt_fine)
     b = b_start
-    while b <= b_end:
-        fb = sim.apoapsis_error(b, h_target)      # None = crashed during the first pass
-        if fb is not None:
-            if prev_f is not None and prev_f > 0 >= fb:
-                return secant(lambda x: sim.apoapsis_error(x, h_target), prev_b, b)
-            prev_b, prev_f = b, fb
+    while f(b) is None:
         b += db
-    raise RuntimeError('no capture window found in the scan range')
+        if b > b_end:
+            raise RuntimeError('every beta in the scan range crashes')
+    lo, hi = b - db, b
+    for _ in range(18):                                    # crash / no-crash boundary
+        mid = 0.5 * (lo + hi)
+        if f(mid) is None:
+            lo = mid
+        else:
+            hi = mid
+    prev_b, prev_f = hi, f(hi)
+    if prev_f <= 0:
+        raise RuntimeError('no bound orbit just above the crash boundary')
+    b = hi
+    while b < hi + 0.3:
+        b += 0.004
+        fb = f(b)
+        if fb <= 0:
+            return secant(f, prev_b, b)
+        prev_b, prev_f = b, fb
+    raise RuntimeError('no escape boundary found')
 
 
-def build_default_simulation(cd_model=None, cl=0.0, lift_control=None):
-    """Titan, the spacecraft and the initial conditions of the assignment.
-    cd_model: optional function rho -> Cd (None = constant Cd = 1.2).
-    cl: lift coefficient (> 0 lift-up, < 0 lift-down, 0 = no lift).
-    lift_control: optional function (t, z) -> scale in [-1, 1] that modulates the lift."""
+def build_default_simulation(cd_model=None, cl=0.0, lift_control=None, omega=0.0):
     data_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'titan_height_density.txt')
     atm = Atmosphere(data_file)
-    titan = TargetBody('Titan', mass=1.3452e23, radius=2574e3, atmosphere_height=1000e3, atmosphere=atm)
+    titan = TargetBody('Titan', mass=1.3452e23, radius=2574e3, atmosphere_height=1000e3,
+                       atmosphere=atm, omega=omega)
     craft = SpaceShip(mass=2000.0, area=14.0, cd=1.2, cd_model=cd_model, cl=cl)
     sim = Simulation(titan, craft, x0=12000e3, y0=2000e3, u0=6500.0, lift_control=lift_control)
     return sim, titan
-
-if __name__ == '__main__':
-    kn_model = lambda rho: drag_coefficient(rho, Cd_cont=1.2, Cd_fm=2.2, Kn_mid=0.1, width=0.7, A=14.0)
-    sim, titan = build_default_simulation(cd_model=kn_model)
-    h_target = 9000e3
-
-    # --- Test 1: no drag ---
-    t, z = solve_ivp(lambda t, z: sim.state_deriv(t, z, drag=False), 0, 2000, 1.0, sim.initial_state(20))
-    E = 0.5 * (z[2]**2 + z[3]**2) - titan.MU / np.hypot(z[0], z[1])
-    print('No-drag energy drift (relative): %.2e' % ((E.max() - E.min()) / abs(E[0])))
-
-    # --- Test 2: scan beta (crash -> capture -> escape) ---
-    for b in [3, 4, 4.5, 4.8, 4.9, 5, 6, 8]:
-        t, z = sim.first_pass(b)
-        r = np.hypot(z[0, -1], z[1, -1])
-        rmin = np.hypot(z[0], z[1]).min()
-        eps, a, e, ra = sim.orbital_elements(z[:, -1])
-        print(f'beta={b:5.2f}  t_end={t[-1]:8.1f}s  r_end-R={(r-titan.radius)/1e3:9.1f}km  '
-              f'min alt={(rmin-titan.radius)/1e3:8.1f}km  eps={eps:.3e}  apo alt={(ra-titan.radius)/1e3:10.1f}km')
-
-    # --- Secant ---
-    print('\n--- Secant ---')
-    beta, nit = secant(lambda b: sim.apoapsis_error(b, h_target), 4.88, 4.89)
-    print(f'beta = {beta:.5f} deg after {nit} iterations')
-
-    # --- Full trajectory, apoapsis and impact ---
-    t, z, ti, zi = sim.full_trajectory(beta)
-    k_apo = sim.apoapsis_index(z)
-    r_apo = np.hypot(z[0, k_apo], z[1, k_apo])
-    print(f'apoapsis alt = {(r_apo - titan.radius)/1e3:.2f} km at t = {t[k_apo]:.0f} s, '
-          f'(x, y) = ({z[0, k_apo]/1e3:.1f}, {z[1, k_apo]/1e3:.1f}) km')
-    print(f'impact at t = {ti:.1f} s, (x, y) = ({zi[0]/1e3:.2f}, {zi[1]/1e3:.2f}) km, '
-          f'r - R = {np.hypot(zi[0], zi[1]) - titan.radius:.2f} m')
-
-    # --- Plot ---
-    th = np.linspace(0, 2 * np.pi, 400)
-    R, Ha = titan.radius, titan.atmosphere_height
-    plt.figure(figsize=(7, 7))
-    plt.plot(z[0] / 1e3, z[1] / 1e3, 'b', label='Trajectory')
-    plt.plot(R * np.cos(th) / 1e3, R * np.sin(th) / 1e3, 'k', label='Titan surface')
-    plt.plot((R + Ha) * np.cos(th) / 1e3, (R + Ha) * np.sin(th) / 1e3, 'c--', lw=0.8,
-             label=f'Atmosphere limit ({Ha/1e3:.0f} km)')
-    plt.plot(z[0, k_apo] / 1e3, z[1, k_apo] / 1e3, 'ro', label='Apoapsis')
-    plt.plot(zi[0] / 1e3, zi[1] / 1e3, 'm*', ms=12, label='Impact')
-    plt.axis('equal')
-    plt.grid(alpha=0.3)
-    plt.xlabel('x, km')
-    plt.ylabel('y, km')
-    plt.legend()
-    plt.title(f'beta = {beta:.4f} deg')
-    plt.savefig('trajectory.png', dpi=150)
-    plt.show()
-
-        # --- Lift study: constant lift coefficient, cl = (L/D) * Cd ---
-    print('\n--- Lift study ---')
-    for LD in [-0.3, -0.1, 0.0, 0.1, 0.3]:
-        sim_l, titan_l = build_default_simulation(cl=LD * 1.2)
-        beta_l, nit_l = find_beta(sim_l, b_start=3.0, b_end=7.0)
-        t_l, z_l, ti_l, zi_l = sim_l.full_trajectory(beta_l)
-        print(f'L/D = {LD:5.2f}: beta = {beta_l:.5f} deg ({nit_l} it), '
-              f'impact = ({zi_l[0]/1e3:.1f}, {zi_l[1]/1e3:.1f}) km')
