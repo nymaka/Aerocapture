@@ -13,6 +13,7 @@ or pick the options directly, in any combination:
     add --noplot to skip the figure window.
 With no option at all (answer 'n' to every prompt) you get the baseline: constant Cd = 1.2, no lift, 2-D, no rotation.
 """
+"run this main.py with aerocapture_rot3d.py and switchboard.py and drag_model.py and Titan_atm.py"
 import argparse
 import sys
 import time
