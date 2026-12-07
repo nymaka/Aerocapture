@@ -1,5 +1,5 @@
 """One entry point with toggles for: Knudsen drag model, lift, rotation of the moon, 3-D."""
-import aerocapture as m
+import aerocapture_rot3d as m
 from drag_model import drag_coefficient
 
 
