@@ -1,7 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import streamlit as st
-from aerocapture import Atmosphere, TargetBody, SpaceShip, Simulation, secant
+from aerocapture_rot3d import Atmosphere, TargetBody, SpaceShip, Simulation, find_beta
 
 st.set_page_config(page_title="Titan Aerocapture Simulator", layout="wide")
 st.title("Titan Aerocapture Trajectory Simulator")
@@ -41,7 +41,7 @@ if run_btn:
     try:
         with st.spinner("Integrating trajectory..."):
             if mode == "Solve for Target Apoapsis":
-                beta, nit = secant(lambda b: sim.apoapsis_error(b, h_target_km * 1e3), 4.88, 4.89)
+                beta, nit = find_beta(sim, h_target_km * 1e3)
             else:
                 beta, nit = beta_manual, None
 
@@ -68,7 +68,7 @@ if run_btn:
         ax.plot(
             (titan.radius + titan.atmosphere_height) * np.cos(th) / 1e3,
             (titan.radius + titan.atmosphere_height) * np.sin(th) / 1e3,
-            "c--", lw=0.8, label="Atmosphere limit",
+            "c--", lw=0.8, label="1,000 km drag cut-off",
         )
         ax.plot(z[0, k_apo] / 1e3, z[1, k_apo] / 1e3, "ro", label="Apoapsis")
         ax.plot(zi[0] / 1e3, zi[1] / 1e3, "m*", ms=12, label="Impact")
