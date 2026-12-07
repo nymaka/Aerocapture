@@ -12,7 +12,8 @@ class Atmosphere:
     """Titan's density profile from the data file, interpolated in ln(rho)."""
     def __init__(self, file):
         data = np.loadtxt(file, skiprows=1)
-        self.z0, self.rh0 = data[:, 0], data[:, 1]
+        self.z0 = data[:, 0]
+        self.rh0 = data[:, 1]
         self.log_rh0 = np.log(self.rh0)
         self.m_low = (self.log_rh0[1] - self.log_rh0[0]) / (self.z0[1] - self.z0[0])
         self.m_high = (self.log_rh0[-1] - self.log_rh0[-2]) / (self.z0[-1] - self.z0[-2])
@@ -29,8 +30,11 @@ class Atmosphere:
 class TargetBody:
     """The moon: mass, radius, atmosphere and rotation rate."""
     def __init__(self, name, mass, radius, atmosphere_height, atmosphere, omega=0.0):
-        self.name, self.mass, self.radius = name, mass, radius
-        self.atmosphere_height, self.atmosphere = atmosphere_height, atmosphere
+        self.name = name
+        self.mass = mass
+        self.radius = radius
+        self.atmosphere_height = atmosphere_height
+        self.atmosphere = atmosphere
         self.MU = G * mass
         self.omega = omega                      # rotation rate about +z, rad/s
 
@@ -39,14 +43,18 @@ class TargetBody:
         return float(self.atmosphere.density(altitude))
 
     def in_atmosphere(self, r):
-        	"""True where radius r is below the 1,000 km drag cut-off."""
+        """True where radius r is below the 1,000 km drag cut-off."""
         return r < self.radius + self.atmosphere_height
 
 
 class SpaceShip:
     """Satellite mass, area and aerodynamic coefficients."""
     def __init__(self, mass, area, cd, cd_model=None, cl=0.0):
-        self.mass, self.area, self.cd, self.cd_model, self.cl = mass, area, cd, cd_model, cl
+        self.mass = mass
+        self.area = area
+        self.cd = cd
+        self.cd_model = cd_model
+        self.cl = cl
 
     def drag_coefficient(self, rho):
         """Constant Cd, or Cd from cd_model(rho) if one is given."""
@@ -65,13 +73,16 @@ class Simulation:
     """2-D equatorial model. State z = [x, y, vx, vy]."""
 
     def __init__(self, body, ship, x0, y0, u0, lift_control=None):
-        self.body, self.ship = body, ship
-        self.x0, self.y0, self.u0 = x0, y0, u0
+        self.body = body
+        self.ship = ship
+        self.x0 = x0
+        self.y0 = y0
+        self.u0 = u0
         self.lift_control = lift_control
 
     # ---- helpers that work for both 4-state and 6-state vectors ----
     def dist(self, z):
-        	"""Distance from Titan's centre for a 4- or 6-state vector."""
+        """Distance from Titan's centre for a 4- or 6-state vector."""
         n = z.shape[0] // 2
         return np.linalg.norm(z[:n], axis=0)
 
@@ -81,7 +92,7 @@ class Simulation:
         return np.dot(z[:n], z[n:])
 
     def state_deriv(self, t, z, drag=True):
-        	"""Equations (5)-(8): derivatives of [x, y, vx, vy] with gravity, drag and lift."""
+        """Equations (5)-(8): derivatives of [x, y, vx, vy] with gravity, drag and lift."""
         x, y, vx, vy = z
         r = np.hypot(x, y)
         wx = vx + self.body.omega * y            # velocity relative to the co-rotating air: v - omega x r
@@ -100,7 +111,7 @@ class Simulation:
         return np.array([vx, vy, ax, ay])
 
     def dt_adaptive(self, dt_fine=0.1, dt_coarse=5.0):
-        	"""Time step function: dt_fine inside the atmosphere, dt_coarse outside."""
+        """Time step function: dt_fine inside the atmosphere, dt_coarse outside."""
         def f(t, z):
             return dt_fine if self.body.in_atmosphere(self.dist(z)) else dt_coarse
         return f
@@ -230,7 +241,7 @@ class Simulation3D(Simulation):
         return eps, a, e, a * (1 + e)
 
     def inclination(self, z):
-        	"""Orbit inclination (deg) to the equatorial plane."""
+        """Orbit inclination (deg) to the equatorial plane."""
         h = np.cross(z[:3], z[3:])
         return np.degrees(np.arccos(h[2] / np.linalg.norm(h)))
 
@@ -245,7 +256,7 @@ def step_rk(f, t, dt, z):
 
 
 def step_euler(f, t, dt, z):
-    	"""One Euler step (Lab 5)."""
+    """One Euler step (Lab 5)."""
     return z + dt * f(t, z)
 
 
@@ -265,7 +276,7 @@ def solve_ivp(f, t0, tmax, dt, z0, method='RK', stop=None):
 
 
 def secant(f, x0, x1, tol=1e-8, maxit=50):
-    	"""Secant method (Equation 12), stopping when beta changes by less than tol."""
+    """Secant method (Equation 12), stopping when beta changes by less than tol."""
     f0, f1 = f(x0), f(x1)
     for i in range(maxit):
         x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
