@@ -1,8 +1,10 @@
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 
 # z0 and rh0 are altitudes and densities sample data
-data = np.loadtxt('titan_height_density.txt', skiprows=1)
+_here = os.path.dirname(os.path.abspath(__file__))
+data = np.loadtxt(os.path.join(_here, 'titan_height_density.txt'), skiprows=1)
 z0 = data[:,0]
 rh0 = data[:,1]
 
@@ -45,8 +47,7 @@ if __name__ == '__main__':
     densities = atmospheric_profile(heights)
     for n, height in enumerate(heights):
         print(f'{height:12.1e} | {densities[n]:.3e}')
-
-    '''
+        
     # size of graph
     z_plot = np.linspace(-2800, 2.5e6, 1000)
     rho_plot = atmospheric_profile(z_plot)
@@ -57,10 +58,9 @@ if __name__ == '__main__':
     plt.scatter(rh0, z0 / 1000, s=10, color='red', label='Sample data')
     plt.axhline(0, color='black', linestyle='--', linewidth=0.8, label='Surface (0 km)')
     plt.xscale('log')
-    plt.xlabel('Density (kg/m^3)')
+    plt.xlabel(r'Density (kg m$^{-3}$)')
     plt.ylabel('Altitude (km)')
-    plt.title('Titan Atmospheric Density Profile')
     plt.grid(True, which='both', linestyle='--', alpha=0.5)
     plt.legend()
+    plt.savefig(os.path.join(_here, 'density_profile.png'), dpi=300)
     plt.show()
-    '''
