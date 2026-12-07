@@ -104,10 +104,10 @@ def make_figure(sim, a, beta, z, ti, zi, k_apo, filename, show):
             label=f'{Ha/1e3:,.0f} km drag cut-off')
     ax.plot(z[0, k_apo] / 1e3, z[1, k_apo] / 1e3, 'ro', label='Apoapsis')
     ax.plot(zi[0] / 1e3, zi[1] / 1e3, 'm*', ms=12, label='Impact')
-    ax.set_aspect('equal'); 
+    ax.set_aspect('equal')
     ax.grid(alpha=0.3)
-    ax.set_xlabel('x, km'); 
-    ax.set_ylabel('y, km'); 
+    ax.set_xlabel('x (km)')
+    ax.set_ylabel('y (km)')
     ax.legend(loc='best', fontsize=8)
     if a.use_3d:
         ax.set_title('x-y projection', fontsize=10)
