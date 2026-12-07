@@ -1,15 +1,19 @@
 """Results and verification for the report (Sections 3.5 and 4).
 
 Prints every number quoted in Sections 3.5 and 4 of the report and redraws Figure 4.
-It only uses the classes and functions in aerocapture.py, so the numbers come from
-the same model as the main script.
+It only uses the classes and functions in aerocapture_rot3d.py, so the numbers come from
+the same model as the main script. The baseline simulation has omega = 0 (no rotation)
+and no lift, i.e. the original 2-D model.
 
-Run with:  python results.py      (takes about 10 minutes)
+Run with:  py results.py      (takes about 15 minutes)
+Written with AI assistance (Claude), reviewed and run by the group.
 """
+import os
 import numpy as np
 import matplotlib.pyplot as plt
-import aerocapture as ac
+import aerocapture_rot3d as ac
 
+_here = os.path.dirname(os.path.abspath(__file__))
 G0 = 9.81          # m/s^2, used only to express deceleration in Earth g
 H_TARGET = 9000e3  # target apoapsis altitude, m
 
@@ -19,7 +23,7 @@ def outcome(sim, beta):
     Returns ('crash', None), ('escape', None) or ('capture', apoapsis altitude in km)."""
     t, z = sim.first_pass(beta)
     z_end = z[:, -1]
-    if np.hypot(z_end[0], z_end[1]) <= sim.body.radius + 1:
+    if sim.dist(z_end) <= sim.body.radius + 1:
         return 'crash', None
     eps, a, e, r_apo = sim.orbital_elements(z_end)
     if eps >= 0:
@@ -28,7 +32,7 @@ def outcome(sim, beta):
 
 
 def secant_history(sim, b0, b1, dt_fine=0.1):
-    """Run the secant method of aerocapture.py from b0 and b1 and record every beta it tries.
+    """Run the secant method from b0 and b1 and record every beta it tries.
     Returns the final beta, the number of iterations and the list of betas tried."""
     tried = []
 
@@ -51,23 +55,18 @@ def one_orbit_error(sim, z0, period, dt, method):
     return np.hypot(z[0, -1] - z0[0], z[1, -1] - z0[1])
 
 
-sim, titan = ac.build_default_simulation()           # baseline: constant Cd = 1.2, no lift
+sim, titan = ac.build_default_simulation()           # baseline: constant Cd = 1.2, no lift, no rotation
 R = titan.radius
 MU = titan.MU
 
-# ------------------------------------------------------------------------------------------
 print('--- Required approach angle (Section 3.4 and Table 2) ---')
-beta, nit = ac.find_beta(sim, H_TARGET)
+b_low, b_high = ac.bracket_beta(sim, H_TARGET)        # scan from 4.00 deg in 0.01 deg steps
+beta, nit, tried = secant_history(sim, b_low, b_high)
+changes = np.abs(np.diff(tried[1:] + [beta]))
 print(f'beta = {beta:.5f} deg after {nit} secant iterations')
-
-# the two starting guesses are the scan values either side of beta (0.01 deg apart)
-b_low = 4.0 + 0.01 * np.floor((beta - 4.0) / 0.01)
-beta_s, nit_s, tried = secant_history(sim, b_low, b_low + 0.01)
-changes = np.abs(np.diff(tried[1:] + [beta_s]))
-print(f'starting guesses {b_low:.2f} and {b_low + 0.01:.2f} deg')
+print(f'starting guesses {b_low:.2f} and {b_high:.2f} deg')
 print('change in beta at each iteration (deg):', ', '.join(f'{c:.1e}' for c in changes))
 
-# ------------------------------------------------------------------------------------------
 print('\n--- Verification (Section 3.5) ---')
 t1, z1 = sim.first_pass(beta)
 z_exit = z1[:, -1]
@@ -91,7 +90,7 @@ for method, steps in [('RK', [40, 20, 10, 5]), ('Euler', [10, 5, 2.5, 1.25, 0.62
 
 # 3. time step inside the atmosphere
 for dt_fine in [5.0, 1.0, 0.4, 0.1, 0.05]:
-    b_dt, _, _ = secant_history(sim, b_low, b_low + 0.01, dt_fine)
+    b_dt, _, _ = secant_history(sim, b_low, b_high, dt_fine)
     print(f'dt = {dt_fine:4} s inside the atmosphere: beta = {b_dt:.9f} deg, '
           f'change from dt = 0.1 s = {abs(b_dt - beta):.1e} deg')
 
@@ -102,7 +101,6 @@ h_apo = (np.hypot(z[0, k_apo], z[1, k_apo]) - R) / 1e3
 print(f'apoapsis: predicted {(r_apo - R)/1e3:.2f} km, simulated {h_apo:.2f} km at t = {t[k_apo]:.0f} s, '
       f'difference {(9000 - h_apo)*1e3:.0f} m ({(9000 - h_apo)/9000*100:.4f} %)')
 
-# ------------------------------------------------------------------------------------------
 print('\n--- First atmospheric pass (Section 4.2) ---')
 r1 = np.hypot(z1[0], z1[1])
 h1 = r1 - R
@@ -121,10 +119,12 @@ print(f'speed: {U1[k_in]/1e3:.2f} km/s at entry, max {U1.max()/1e3:.2f} km/s, '
 print(f'80 % of the speed loss happens within {t1[k90] - t1[k10]:.0f} s')
 print(f'peak deceleration {decel[k_peak]:.1f} m/s^2 ({decel[k_peak]/G0:.1f} g) at {h1[k_peak]/1e3:.1f} km')
 
-# ------------------------------------------------------------------------------------------
 print('\n--- Sensitivity and capture range (Section 4.3), takes a few minutes ---')
-betas = np.arange(4.80, 4.9601, 0.0025)
-results = [outcome(sim, b) for b in betas]
+betas = np.round(np.arange(4.80, 4.9601, 0.0025), 4)
+results = []
+for i, b in enumerate(betas):
+    results.append(outcome(sim, b))
+    print(f'  {i + 1}/{len(betas)}', end='\r', flush=True)
 kinds = np.array([res[0] for res in results])
 captured = kinds == 'capture'
 h_cap = np.array([res[1] for res in results if res[0] == 'capture'])
@@ -134,7 +134,6 @@ print(f'apoapsis across the range: {h_cap[0]:.0f} km to {h_cap[-1]:.0f} km')
 for d in [-0.001, -0.0001, 0.0001, 0.001]:
     print(f'beta {d:+.4f} deg: apoapsis {outcome(sim, beta + d)[1]:.0f} km')
 
-# ------------------------------------------------------------------------------------------
 print('\n--- Orbit decay and impact (Section 4.4) ---')
 r = np.hypot(z[0], z[1])
 U = np.hypot(z[2], z[3])
@@ -150,7 +149,6 @@ print(f'impact at t = {ti:.0f} s ({ti/3600:.1f} h), (x, y) = ({zi[0]/1e3:.2f}, {
       f'speed {np.hypot(zi[2], zi[3]):.1f} m/s')
 print(f'burn at apoapsis for a circular orbit: {np.sqrt(MU / r_apo) - v_apo:.1f} m/s')
 
-# ------------------------------------------------------------------------------------------
 print('\n--- Effect of a 10 % error in Cd (Section 4.5), takes a few minutes ---')
 for scale in [0.9, 1.1]:
     sim_cd, _ = ac.build_default_simulation()
@@ -161,7 +159,6 @@ for scale in [0.9, 1.1]:
     print(f'Cd = {sim_cd.ship.cd:.2f}: original beta gives {flown}, required beta = {beta_cd:.5f} deg '
           f'(change {beta_cd - beta:+.4f} deg)')
 
-# ------------------------------------------------------------------------------------------
 # Figure 4
 plt.rcParams.update({'font.size': 10})
 fig, (ax1, ax3) = plt.subplots(1, 2, figsize=(10, 4))
@@ -193,6 +190,6 @@ ax3.legend(loc='upper left')
 ax3.set_title('(b)')
 
 fig.tight_layout()
-fig.savefig('figure4.png', dpi=300)
+fig.savefig(os.path.join(_here, 'figure4.png'), dpi=300)
 print('\nFigure 4 saved as figure4.png')
 plt.show()
