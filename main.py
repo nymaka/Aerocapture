@@ -13,7 +13,6 @@ or pick the options directly, in any combination:
     add --noplot to skip the figure window.
 With no option at all (answer 'n' to every prompt) you get the baseline: constant Cd = 1.2, no lift, 2-D, no rotation.
 """
-"run this main.py with aerocapture_rot3d.py and switchboard.py and drag_model.py and Titan_atm.py"
 import argparse
 import sys
 import time
@@ -102,12 +101,16 @@ def make_figure(sim, a, beta, z, ti, zi, k_apo, filename, show):
     ax.plot(z[0] / 1e3, z[1] / 1e3, 'b', label='Trajectory')
     ax.plot(R * np.cos(th) / 1e3, R * np.sin(th) / 1e3, 'k', label='Titan surface')
     ax.plot((R + Ha) * np.cos(th) / 1e3, (R + Ha) * np.sin(th) / 1e3, 'c--', lw=0.8,
-            label=f'Atmosphere limit ({Ha/1e3:.0f} km)')
+            label=f'{Ha/1e3:,.0f} km drag cut-off')
     ax.plot(z[0, k_apo] / 1e3, z[1, k_apo] / 1e3, 'ro', label='Apoapsis')
     ax.plot(zi[0] / 1e3, zi[1] / 1e3, 'm*', ms=12, label='Impact')
-    ax.set_aspect('equal'); ax.grid(alpha=0.3)
-    ax.set_xlabel('x, km'); ax.set_ylabel('y, km'); ax.legend(loc='best', fontsize=8)
-    ax.set_title(('x-y projection, ' if a.use_3d else '') + f'beta = {beta:.4f} deg', fontsize=10)
+    ax.set_aspect('equal')
+    ax.grid(alpha=0.3)
+    ax.set_xlabel('x (km)')
+    ax.set_ylabel('y (km)')
+    ax.legend(loc='best', fontsize=8)
+    if a.use_3d:
+        ax.set_title('x-y projection', fontsize=10)
     if a.use_3d:
         ax3 = fig.add_subplot(1, 2, 2, projection='3d')
         u, v = np.mgrid[0:2 * np.pi:40j, 0:np.pi:20j]
@@ -122,9 +125,8 @@ def make_figure(sim, a, beta, z, ti, zi, k_apo, filename, show):
         half = max(h - l for l, h in zip(lo, hi)) / 2
         ax3.set_xlim(c[0] - half, c[0] + half); ax3.set_ylim(c[1] - half, c[1] + half); ax3.set_zlim(c[2] - half, c[2] + half)
         ax3.set_box_aspect((1, 1, 1))
-        ax3.set_xlabel('x, km'); ax3.set_ylabel('y, km'); ax3.set_zlabel('z, km')
+        ax3.set_xlabel('x (km)'); ax3.set_ylabel('y (km)'); ax3.set_zlabel('z (km)')
         ax3.set_title('3-D view', fontsize=10)
-    fig.suptitle(describe(a), fontsize=10)
     fig.savefig(filename, dpi=150, bbox_inches='tight')
     print(f'figure saved as {filename}')
     if show:
@@ -141,7 +143,11 @@ def main():
     # ---- solve for the entry angle (secant method, with a bracketing scan) ----
     print('solving for the entry angle ...', flush=True)
     try:
-        beta, nit = m.find_beta(sim, h_target=H_TARGET, b_start=a.bstart)
+        baseline = not (a.drag or a.lift or a.use_3d or a.rotation)
+        if baseline:
+            beta, nit = m.find_beta_scan(sim, h_target=H_TARGET)     # Section 3.4 method
+        else:
+            beta, nit = m.find_beta(sim, h_target=H_TARGET, b_start=a.bstart)
     except RuntimeError as err:
         print(f'\nNo entry angle found: {err}')
         print('Try a different --bstart, or a smaller lift / tilt: this combination may have no capture window.')
@@ -154,7 +160,7 @@ def main():
     r_peri = sma * (1 - ecc)
     v_apo = np.sqrt(2 * mu / r_apo_el - mu / sma)
     dv = np.sqrt(mu / r_apo_el) - v_apo
-    print(f'orbit after the pass: a = {sma/1e3:.0f} km, e = {ecc:.4f}, periapsis altitude = {(r_peri-R)/1e3:.0f} km')
+    print(f'orbit after the pass: a = {sma/1e3:.0f} km, e = {ecc:.4f}, periapsis altitude = {(r_peri-R)/1e3:.1f} km')
     print(f'circularisation burn at apoapsis (no-burn run below): dv = {dv:.1f} m/s')
 
     # ---- full no-burn trajectory ----
