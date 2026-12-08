@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Titan Aerocapture</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">Titan Aerocapture</div>
+
+    <nav class="breadcrumbs" aria-label="Simulation steps">
+      <button class="crumb active" data-step="0">Setup Physics</button>
+      <span class="sep">&gt;</span>
+      <button class="crumb" data-step="1">Setup Spacecraft</button>
+      <span class="sep">&gt;</span>
+      <button class="crumb" data-step="2">Choose Experiment</button>
+      <span class="sep">&gt;</span>
+      <button class="crumb" data-step="3">Variation</button>
+    </nav>
+
+    <div class="top-actions">
+      <select id="presetSelect" aria-label="Load preset">
+        <option value="">Presets...</option>
+        <option value="baseline">Baseline (2-D)</option>
+        <option value="full3d">3-D + Rotation + Drag + Lift</option>
+        <option value="sweep">Variation Sweep (L/D vs ψ)</option>
+      </select>
+      <button id="exportJsonBtn" class="btn-small" disabled>Export JSON</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Controls & Progress Bar -->
+    <section class="toolbar">
+      <div class="controls">
+        <button id="playBtn" class="btn-run" title="Run simulation">&#9654; Run</button>
+        <button id="stopBtn" class="btn-stop" title="Stop simulation" disabled>&#9632; Stop</button>
+        <span id="statusText" class="status-text">Ready</span>
+      </div>
+
+      <div class="progress-wrap">
+        <label for="progressBar" class="progress-label">Progress:</label>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Split Layout -->
+    <section class="split-grid">
+      <!-- LEFT: Parameter Tables -->
+      <div class="left-panel">
+
+        <!-- STEP 0: Physics -->
+        <div class="step-pane active" data-step="0">
+          <table class="param-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Value</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group-row"><td colspan="3">Atmospheric &amp; Body Physics</td></tr>
+              <tr>
+                <td><label for="dragToggle">Knudsen Drag Model Cd(Kn)</label></td>
+                <td><input type="checkbox" id="dragToggle" /></td>
+                <td class="muted" id="dragHint">Constant Cd = 1.2</td>
+              </tr>
+              <tr>
+                <td><label for="rotToggle">Titan's Rotation (ω)</label></td>
+                <td><input type="checkbox" id="rotToggle" /></td>
+                <td class="muted">Co-rotating atmosphere</td>
+              </tr>
+              <tr>
+                <td><label for="use3dToggle">3-D Out-of-Plane Model</label></td>
+                <td><input type="checkbox" id="use3dToggle" /></td>
+                <td class="muted" id="dimHint">2-D equatorial</td>
+              </tr>
+
+              <tr class="group-row"><td colspan="3">Aerodynamic &amp; Target Parameters</td></tr>
+              <tr>
+                <td><label for="liftVal">Lift-to-Drag ratio (L/D)</label></td>
+                <td><input type="number" id="liftVal" step="0.05" value="0" /></td>
+                <td class="muted">&lt; 0 = lift-down</td>
+              </tr>
+              <tr>
+                <td><label for="psiVal">Out-of-plane angle ψ</label></td>
+                <td><input type="number" id="psiVal" step="0.5" value="2" /></td>
+                <td class="muted">deg (3-D only)</td>
+              </tr>
+              <tr>
+                <td><label for="hTargetVal">Target Apoapsis Altitude</label></td>
+                <td><input type="number" id="hTargetVal" step="500" value="9000" /></td>
+                <td class="muted">km</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- STEP 1: Spacecraft -->
+        <div class="step-pane" data-step="1">
+          <table class="param-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Value</th>
+                <th>Unit</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group-row"><td colspan="3">Spacecraft Properties</td></tr>
+              <tr>
+                <td><label for="massVal">Spacecraft Mass</label></td>
+                <td><input type="number" id="massVal" step="50" value="2000" /></td>
+                <td class="muted">kg</td>
+              </tr>
+              <tr>
+                <td><label for="areaVal">Reference Area</label></td>
+                <td><input type="number" id="areaVal" step="0.5" value="14" /></td>
+                <td class="muted">m²</td>
+              </tr>
+
+              <tr class="group-row"><td colspan="3">Initial Conditions &amp; Solver</td></tr>
+              <tr>
+                <td><label for="x0Val">Initial x₀</label></td>
+                <td><input type="number" id="x0Val" step="500" value="12000" /></td>
+                <td class="muted">km</td>
+              </tr>
+              <tr>
+                <td><label for="y0Val">Initial y₀</label></td>
+                <td><input type="number" id="y0Val" step="200" value="2000" /></td>
+                <td class="muted">km</td>
+              </tr>
+              <tr>
+                <td><label for="u0Val">Approach Speed u₀</label></td>
+                <td><input type="number" id="u0Val" step="100" value="6500" /></td>
+                <td class="muted">m/s</td>
+              </tr>
+              <tr>
+                <td><label for="bStartVal">Search Start β</label></td>
+                <td><input type="number" id="bStartVal" step="0.1" value="0.5" /></td>
+                <td class="muted">deg</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- STEP 2: Experiment Type -->
+        <div class="step-pane" data-step="2">
+          <table class="param-table">
+            <thead>
+              <tr>
+                <th>Select</th>
+                <th>Experiment Type</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="center-cell"><input type="radio" name="expMode" id="modeSingle" value="single" checked /></td>
+                <td>
+                  <label for="modeSingle"><strong>Single Trajectory Run</strong></label>
+                  <div class="muted">Solves for β, circularisation Δv, orbital elements, and integrates full trajectory to impact.</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="center-cell"><input type="radio" name="expMode" id="modeVariation" value="variation" /></td>
+                <td>
+                  <label for="modeVariation"><strong>Parameter Variation (3-D Surface)</strong></label>
+                  <div class="muted">Sweeps two variables across From / To / Step ranges and plots the output as a 3-D surface.</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- STEP 3: Variation Table -->
+        <div class="step-pane" data-step="3">
+          <table class="param-table variation-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Value</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Step</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group-row"><td colspan="5">Fixed Parameters</td></tr>
+              <tr>
+                <td>Physics</td>
+                <td colspan="4" class="muted" id="summaryPhysics">Constant Cd = 1.2, 2-D, no rotation</td>
+              </tr>
+              <tr>
+                <td>Target Apoapsis, km</td>
+                <td id="summaryTarget">9000</td>
+                <td colspan="3"></td>
+              </tr>
+              <tr>
+                <td>Entry Speed u₀, m/s</td>
+                <td id="summarySpeed">6500</td>
+                <td colspan="3"></td>
+              </tr>
+
+              <tr class="group-row"><td colspan="5">Variation Ranges</td></tr>
+              <tr>
+                <td>
+                  <select id="varXSelect">
+                    <option value="lift" selected>Lift-to-Drag (L/D)</option>
+                    <option value="h_target_km">Target Apoapsis (km)</option>
+                    <option value="u0">Entry Speed u₀ (m/s)</option>
+                  </select>
+                </td>
+                <td class="muted">—</td>
+                <td><input type="number" id="xFrom" step="0.05" value="-0.1" /></td>
+                <td><input type="number" id="xTo" step="0.05" value="0.1" /></td>
+                <td><input type="number" id="xStep" step="0.05" value="0.1" /></td>
+              </tr>
+              <tr>
+                <td>
+                  <select id="varYSelect">
+                    <option value="psi" selected>Tilt Angle ψ (deg)</option>
+                    <option value="h_target_km">Target Apoapsis (km)</option>
+                    <option value="u0">Entry Speed u₀ (m/s)</option>
+                  </select>
+                </td>
+                <td class="muted">—</td>
+                <td><input type="number" id="yFrom" step="0.5" value="0" /></td>
+                <td><input type="number" id="yTo" step="0.5" value="2" /></td>
+                <td><input type="number" id="yStep" step="0.5" value="1" /></td>
+              </tr>
+              <tr>
+                <td>Output (Z axis)</td>
+                <td colspan="4">
+                  <select id="surfaceMetric" class="full-select">
+                    <option value="dv_ms" selected>Circularisation Δv (m/s)</option>
+                    <option value="beta_deg">Entry Angle β (deg)</option>
+                    <option value="periapsis_km">Periapsis Altitude (km)</option>
+                    <option value="ecc">Eccentricity e</option>
+                  </select>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Plain Results Table -->
+        <table id="telemetryBox" class="param-table results-table hidden">
+          <thead>
+            <tr><th colspan="4">Simulation Output</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="muted">Entry Angle β</td><td id="mBeta">—</td>
+              <td class="muted">Circularisation Δv</td><td id="mDv">—</td>
+            </tr>
+            <tr>
+              <td class="muted">Apoapsis Alt</td><td id="mApo">—</td>
+              <td class="muted">Periapsis Alt</td><td id="mPeri">—</td>
+            </tr>
+            <tr>
+              <td class="muted">Orbit (a / e)</td><td id="mOrbit">—</td>
+              <td class="muted">Impact (Lat, Lon)</td><td id="mImpact">—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- RIGHT: Plot Box -->
+      <div class="right-panel">
+        <div class="plot-box">
+          <div class="plot-header">
+            <span id="plotTitle" class="plot-title">Output Plot</span>
+            <div id="plotTabs" class="plot-tabs hidden">
+              <button class="tab-btn active" data-view="main" id="tabMain">Orbit</button>
+              <button class="tab-btn" data-view="xy" id="tabXY">x-y Plane</button>
+              <button class="tab-btn" data-view="alt" id="tabAlt">Altitude vs Time</button>
+            </div>
+          </div>
+
+          <div class="plot-stage">
+            <div id="emptyState" class="empty-state">No data yet. Press Run to start simulation.</div>
+            <div id="plotMain" class="plot-pane hidden"></div>
+            <div id="plotXY" class="plot-pane hidden"></div>
+            <div id="plotAlt" class="plot-pane hidden"></div>
+            <div id="plotSurface" class="plot-pane hidden"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Buttons -->
+    <footer class="footer-bar">
+      <button id="backBtn" class="btn-secondary hidden">Back</button>
+      <button id="nextBtn" class="btn-primary">Next</button>
+    </footer>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
