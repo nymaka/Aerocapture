@@ -10,16 +10,20 @@ pip install flask numpy matplotlib
 
 Project Files
 -------------
-Keep all files in the same folder:
-- app.py: Flask web server and background simulation runner
-- aerocapture_rot3d.py: Core physics and 2D/3D trajectory solver
-- switchboard.py: Links the physics options together
-- drag_model.py: Knudsen-number drag coefficient model
-- Titan_atm.py: Atmospheric density interpolation
-- titan_height_density.txt: Titan altitude-density data
-- main.py: Optional command-line runner
-- uncertainty.py & uncertainty_studies.py: Uncertainty analysis scripts
-- templates/index.html & static/ (style.css, app.js): Web interface
+- app.py                     Flask web server and background job runner
+- templates/index.html       Web interface layout
+- static/style.css           Page styling
+- static/app.js              Frontend controls and Plotly charts
+- aerocapture_rot3d.py       Core 2-D and 3-D aerocapture physics models
+- aerocapture.py             Earlier 2-D aerocapture module
+- switchboard.py             Connects physics toggles to the simulation
+- drag_model.py              Knudsen-number drag coefficient model
+- Titan_atm.py               Atmospheric density interpolation/extrapolation
+- titan_height_density.txt   Titan altitude-density data table
+- ode_rk.py                  Runge-Kutta ODE integration routines
+- main.py                    Optional CLI entry point
+- uncertainty.py / uncertainty_studies.py / run_uncertainty.py   Monte Carlo uncertainty analysis
+- results.py / results_plots.py / verification.py / test.py      Verification and standalone plotting script
 
 How to Run
 ----------
