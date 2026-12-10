@@ -23,7 +23,7 @@ Project Files
 - ode_rk.py                  Runge-Kutta ODE integration routines
 - main.py                    Optional CLI entry point
 - uncertainty.py / uncertainty_studies.py / run_uncertainty.py   Monte Carlo uncertainty analysis
-- results.py / results_plots.py / verification.py / test.py      Verification and standalone plotting script
+- results_plots.py      Verification and standalone plotting script
 
 How to Run
 ----------
