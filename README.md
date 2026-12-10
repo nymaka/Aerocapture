@@ -27,6 +27,10 @@ Project Files
 
 How to Run
 ----------
+Either:
+1. Run the run.bat file, which will automatically download libraries, start the website and take you there.
+
+Or:
 1. Open a terminal in the project folder.
 2. Start the server:
    python app.py
