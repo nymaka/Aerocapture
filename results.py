@@ -6,7 +6,6 @@ the same model as the main script. The baseline simulation has omega = 0 (no rot
 and no lift, i.e. the original 2-D model.
 
 Run with:  py results.py      (takes about 15 minutes)
-Written with AI assistance (Claude), reviewed and run by the group.
 """
 import os
 import numpy as np
